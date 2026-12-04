@@ -7,6 +7,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: 'v2.1.1',
+    date: '2026-12-04',
+    items: [
+      '中文读恢复人工评分：与英文读共用「秒读 / 熟练 / 略陌生 / 彻底陌生」四个按钮和 A/S/D/F 快捷键，评分、保存及补做规则保持一致。',
+      '移除中文读的麦克风、语音自动评分和标准读音入口，保留例句提示及现有复习进度。',
+    ],
+  },
+  {
     version: 'v2.1.0',
     date: '2026-09-09',
     items: [

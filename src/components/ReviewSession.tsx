@@ -12,24 +12,16 @@ import { GRADE_LABELS } from '../lib/types';
 import { today } from '../lib/date';
 import { toChineseCount } from '../lib/chineseNumerals';
 import { releaseReviewActionFocus, reviewGradeFromShortcut, shouldToggleCountdownPause } from './reviewKeyboard';
-import PronunciationPractice from './PronunciationPractice';
-import {
-  mergeExampleSentenceInQueue,
-  mergePronunciationExamplesInQueue,
-} from './pronunciationSession';
+import { mergeExampleSentenceInQueue } from './pronunciationSession';
 import {
   beginReviewGradeNavigation,
   createReviewGradeCoordinator,
-  resetReviewGradeCoordinatorForWord,
   reviewGradeAvailability,
   reviewGradeNavigationAllowed,
-  shouldApplyAutomaticGradeCompletion,
   submitCoordinatedReviewGrade,
-  waitForReviewGradeFeedback,
-  type ReviewGradeSource,
 } from './reviewGradeSession';
 
-// 模块2 + 模块3：今日复习清单 + 逐词三档反馈 + AI 例句提示
+// 模块2 + 模块3：今日复习清单 + 逐词四档反馈 + AI 例句提示
 export default function ReviewSession({ childId, lang, spellingOnly, countdownSec, dailyLimit, onChanged }: {
   childId: string;
   lang: Lang;
@@ -58,10 +50,7 @@ export default function ReviewSession({ childId, lang, spellingOnly, countdownSe
   const exampleRequestRef = useRef(0);
   const imageRequestRef = useRef(0);
   const gradeCoordinatorRef = useRef(createReviewGradeCoordinator());
-  const currentWordIdRef = useRef<string | null>(null);
   const [, refreshGradeActions] = useState(0);
-  // 中文读改为发音练习全自动评分：不显示手动评分按钮，也停用 A/S/D/F 快捷键。
-  const pronunciationEnabled = lang === 'zh' && !spellingOnly;
 
   useEffect(() => {
     let active = true;
@@ -89,18 +78,6 @@ export default function ReviewSession({ childId, lang, spellingOnly, countdownSe
   }, [childId, lang, spellingOnly, dailyLimit]);
 
   const current = queue[idx];
-  currentWordIdRef.current = current?.id ?? null;
-
-  useEffect(() => {
-    if (
-      resetReviewGradeCoordinatorForWord(
-        gradeCoordinatorRef.current,
-        current?.id ?? null,
-      )
-    ) {
-      refreshGradeActions((version) => version + 1);
-    }
-  }, [current?.id]);
 
   function clearExampleImage() {
     imageRequestRef.current += 1;
@@ -147,12 +124,10 @@ export default function ReviewSession({ childId, lang, spellingOnly, countdownSe
     return () => window.clearInterval(id);
   }, [current?.id, countdownSec, isPaused]);
 
-  // 手动评分保持乐观切换；语音自动评分等待保存成功后再更新当前卡片。
+  // 手动评分保持乐观切换。
   async function grade(
     g: Grade,
     advance = true,
-    source: ReviewGradeSource = 'manual',
-    advanceAfterMs = 0,
   ): Promise<boolean> {
     if (!current) return false;
     const target = current;
@@ -161,12 +136,8 @@ export default function ReviewSession({ childId, lang, spellingOnly, countdownSe
     const isRetryAttempt = spellingOnly
       ? target.spellingPendingRetryCount > 0 && target.spellingDueDate <= todayStr
       : target.pendingRetryCount > 0 && target.dueDate <= todayStr;
-    const applyGradeUi = (
-      shouldAdvance: boolean,
-      shouldResetCurrentWord = true,
-    ) => {
+    const applyGradeUi = (shouldAdvance: boolean) => {
       setDoneCount((c) => c + 1);
-      if (!shouldResetCurrentWord) return;
       setShowExample(false);
       setGenError(null);
       exampleRequestRef.current += 1;
@@ -181,14 +152,11 @@ export default function ReviewSession({ childId, lang, spellingOnly, countdownSe
         gradeCoordinatorRef.current,
         {
           wordId: target.id,
-          source,
+          source: 'manual',
           advance,
         },
         () => submitReview(repo, target, g, spellingOnly, isRetryAttempt),
-        async (updated) => {
-          if (source === 'voice' && advance && advanceAfterMs > 0) {
-            await waitForReviewGradeFeedback(advanceAfterMs);
-          }
+        (updated) => {
           // 补做排队规则见 reviewQueue.ts：首次彻底陌生的补做插到约 10 个词后，
           // 补做时再评分则把剩余补做追加到队尾
           setQueue((q) => applyReviewToQueue(q, updated, {
@@ -196,26 +164,17 @@ export default function ReviewSession({ childId, lang, spellingOnly, countdownSe
             isRetryAttempt,
             gradedIndex: q.findIndex((w) => w.id === updated.id),
           }));
-          if (source === 'voice') {
-            const applyCompletion = shouldApplyAutomaticGradeCompletion(
-              gradeCoordinatorRef.current,
-              target.id,
-              currentWordIdRef.current,
-            );
-            applyGradeUi(advance && applyCompletion, applyCompletion);
-          }
           onChanged();
         },
         () => refreshGradeActions((version) => version + 1),
         () => {
           setSaveError(null);
-          if (source === 'manual') applyGradeUi(advance);
+          applyGradeUi(advance);
         },
       );
       return result.accepted;
     } catch (e: unknown) {
       setSaveError(`「${target.text}」保存失败：${errorMessage(e, '请检查网络')}`);
-      if (source === 'voice') throw e;
       return false;
     }
   }
@@ -379,7 +338,7 @@ export default function ReviewSession({ childId, lang, spellingOnly, countdownSe
         code: event.code,
         target: event.target,
         repeat: event.repeat,
-        hasCurrentWord: Boolean(current) && !pronunciationEnabled && !(
+        hasCurrentWord: Boolean(current) && !(
           current
           && reviewGradeAvailability(
             gradeCoordinatorRef.current,
@@ -408,7 +367,7 @@ export default function ReviewSession({ childId, lang, spellingOnly, countdownSe
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [countdownSec, current, pronunciationEnabled, togglePause]);
+  }, [countdownSec, current, togglePause]);
 
   const unit = lang === 'zh' ? '字' : '单词';
   const modeLabel = spellingOnly ? (lang === 'zh' ? '会写' : '拼写') : '复习';
@@ -497,26 +456,6 @@ export default function ReviewSession({ childId, lang, spellingOnly, countdownSe
           {/* 英文读/英文拼的单词放大 50%，中文读/中文写保持原尺寸 */}
           <div className={lang === 'en' ? 'big-word big-word-en' : 'big-word'}>{current.text}</div>
 
-          {pronunciationEnabled && (
-            <PronunciationPractice
-              word={current}
-              onExamplesChanged={(wordId, examples) => {
-                setQueue((items) => (
-                  mergePronunciationExamplesInQueue(items, wordId, examples)
-                ));
-                void repo.updatePronunciationExamples(wordId, examples).catch((error: unknown) => {
-                  setSaveError(
-                    `「${current.text}」辅助词保存失败：${errorMessage(error, '请检查网络')}`,
-                  );
-                });
-              }}
-              onVoiceGrade={(voiceGrade, advance, advanceAfterMs) => (
-                grade(voiceGrade, advance, 'voice', advanceAfterMs)
-              )}
-              automaticGradePending={gradeAvailability.automaticPending}
-            />
-          )}
-
           {showExample ? (
             <div className="example-area">
               {genLoading ? (
@@ -583,38 +522,36 @@ export default function ReviewSession({ childId, lang, spellingOnly, countdownSe
         );
       })()}
 
-      {!pronunciationEnabled && (
-        <div className="grade-buttons">
-          <button
-            className="g-instant"
-            onClick={(event) => gradeFromButton('instant', event.currentTarget)}
-            disabled={gradeAvailability.manualGradeDisabled}
-          >
-            A · {instantLabel}
-          </button>
-          <button
-            className="g-mastered"
-            onClick={(event) => gradeFromButton('mastered', event.currentTarget)}
-            disabled={gradeAvailability.manualGradeDisabled}
-          >
-            S · {GRADE_LABELS.mastered}
-          </button>
-          <button
-            className="g-fuzzy"
-            onClick={(event) => gradeFromButton('fuzzy', event.currentTarget)}
-            disabled={gradeAvailability.manualGradeDisabled}
-          >
-            D · {GRADE_LABELS.fuzzy}
-          </button>
-          <button
-            className="g-forgotten"
-            onClick={(event) => gradeFromButton('forgotten', event.currentTarget)}
-            disabled={gradeAvailability.manualGradeDisabled}
-          >
-            F · {GRADE_LABELS.forgotten}
-          </button>
-        </div>
-      )}
+      <div className="grade-buttons">
+        <button
+          className="g-instant"
+          onClick={(event) => gradeFromButton('instant', event.currentTarget)}
+          disabled={gradeAvailability.manualGradeDisabled}
+        >
+          A · {instantLabel}
+        </button>
+        <button
+          className="g-mastered"
+          onClick={(event) => gradeFromButton('mastered', event.currentTarget)}
+          disabled={gradeAvailability.manualGradeDisabled}
+        >
+          S · {GRADE_LABELS.mastered}
+        </button>
+        <button
+          className="g-fuzzy"
+          onClick={(event) => gradeFromButton('fuzzy', event.currentTarget)}
+          disabled={gradeAvailability.manualGradeDisabled}
+        >
+          D · {GRADE_LABELS.fuzzy}
+        </button>
+        <button
+          className="g-forgotten"
+          onClick={(event) => gradeFromButton('forgotten', event.currentTarget)}
+          disabled={gradeAvailability.manualGradeDisabled}
+        >
+          F · {GRADE_LABELS.forgotten}
+        </button>
+      </div>
 
       {saveError && <p className="example-error">{saveError}</p>}
     </div>
