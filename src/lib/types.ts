@@ -35,7 +35,7 @@ export interface Sentence {
 export interface Word {
   id: string;
   childId: string;
-  text: string; // 用户录入并经逗号拆分后的条目，保留大小写与内部空格
+  text: string; // 英文按逗号、中文按中文句号拆分后的条目，保留内部空格和其他标点
   // 学习语言。en=英文条目，zh=中文条目。决定复习分组。
   lang: Lang;
   // 该词出现过的句子 id（用于复习时展示语境）

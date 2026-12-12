@@ -5,7 +5,7 @@ import {
   shouldPauseNewReviewCountdown,
 } from '../lib/reviewCountdown';
 import { applyReviewToQueue } from '../lib/reviewQueue';
-import { archiveWordFromSpelling, getDueReviews, submitReview } from '../lib/wordService';
+import { archiveWordFromSpelling, CHINESE_DAILY_SENTENCE_COUNT, getDueReviews, isChineseSentence, submitReview } from '../lib/wordService';
 import { generateExampleImage, generateExampleSentence } from '../lib/ai';
 import type { Grade, Lang, Word } from '../lib/types';
 import { GRADE_LABELS } from '../lib/types';
@@ -369,7 +369,7 @@ export default function ReviewSession({ childId, lang, spellingOnly, countdownSe
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [countdownSec, current, togglePause]);
 
-  const unit = lang === 'zh' ? '字' : '单词';
+  const unit = lang === 'zh' ? '条目' : '单词';
   const modeLabel = spellingOnly ? (lang === 'zh' ? '会写' : '拼写') : '复习';
   // 当前词实际倒计时：三个单词及以上的词组翻倍（见 reviewCountdown.ts）
   const activeCountdownSec = current ? countdownSecForWord(countdownSec, current.text) : countdownSec;
@@ -402,11 +402,9 @@ export default function ReviewSession({ childId, lang, spellingOnly, countdownSe
     gradeCoordinatorRef.current,
     current.id,
   );
-  const action = spellingOnly
-    ? lang === 'zh'
-      ? '让孩子写出这个字'
-      : '让孩子拼出这个单词'
-    : `让孩子读出这个${unit}`;
+  const action = lang === 'zh'
+    ? `让孩子${spellingOnly ? '写' : '读'}出${isChineseSentence(current) ? '这句话' : '这个字词'}`
+    : spellingOnly ? '让孩子拼出这个单词' : '让孩子读出这个单词';
   const instantLabel = spellingOnly ? (lang === 'zh' ? '秒写' : '秒拼') : GRADE_LABELS.instant;
 
   return (
@@ -434,6 +432,7 @@ export default function ReviewSession({ childId, lang, spellingOnly, countdownSe
       </div>
       <h2>🔁 今日{modeLabel}（共 {toChineseCount(queue.length)} 个）</h2>
       <p className="hint">第 {toChineseCount(idx + 1)} / {toChineseCount(queue.length)} 个 · {action}</p>
+      {lang === 'zh' && <p className="hint">字词按配置数量安排；每天额外 {CHINESE_DAILY_SENTENCE_COUNT} 句，不占字词名额（仅选到期内容，不足按实际数量）。</p>}
 
       <div className="word-row">
         <button

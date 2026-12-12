@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addLearning, archiveWordFromSpelling, getDueReviews, ARCHIVE_SHELVE_DAYS } from '../src/lib/wordService.ts';
+import { addLearning, archiveWordFromSpelling, getDueReviews, isChineseSentence, submitReview, ARCHIVE_SHELVE_DAYS } from '../src/lib/wordService.ts';
 import { addDays, today } from '../src/lib/date.ts';
 import type { Child, ReviewLog, Sentence, Word } from '../src/lib/types.ts';
 import type { Repo } from '../src/lib/repo.ts';
@@ -199,4 +199,138 @@ test('spelling queue is unaffected by the new-word reservation', async () => {
   );
   const queue = await getDueReviews(repo, 'child-1', 'en', true, 10);
   assert.equal(queue.length, 10);
+});
+
+const chineseSentences = ['我爱看书', '小鸟飞来了', '今天去公园', '妈妈在做饭', '小猫在睡觉', '太阳出来了', '我们去上学', '天空是蓝色的'];
+
+function makeChinesePool(): Word[] {
+  return [...['山', '水', '小鸟', '太阳', '小朋友', '大树'], ...chineseSentences].map((text, i) =>
+    makeWord({ id: `zh-${i}`, text, lang: 'zh', repetitions: 4, lastGrade: 'mastered' }),
+  );
+}
+
+for (const spellingOnly of [false, true]) {
+  test(`Chinese ${spellingOnly ? 'writing' : 'reading'} adds five sentences outside the configured word limit`, async () => {
+    const repo = new FakeRepo();
+    repo.words = makeChinesePool();
+    const queue = await getDueReviews(repo, 'child-1', 'zh', spellingOnly, 3);
+    assert.equal(queue.filter((w) => !chineseSentences.includes(w.text)).length, 3);
+    assert.equal(queue.filter((w) => chineseSentences.includes(w.text)).length, 5);
+    assert.equal(queue.length, 8);
+    assert.equal(new Set(queue.map((w) => w.id)).size, queue.length);
+  });
+}
+
+for (const spellingOnly of [false, true]) {
+  test(`Chinese sentence daily quota survives reopening (${spellingOnly ? 'writing' : 'reading'})`, async () => {
+    const repo = new FakeRepo();
+    repo.words = makeChinesePool();
+    const first = (await getDueReviews(repo, 'child-1', 'zh', spellingOnly, 3)).filter(isChineseSentence);
+    for (const word of first.slice(0, 2)) await submitReview(repo, word, 'mastered', spellingOnly);
+    const resumed = (await getDueReviews(repo, 'child-1', 'zh', spellingOnly, 3)).filter(isChineseSentence);
+    assert.equal(resumed.length, 3);
+    assert.deepEqual(resumed.map((w) => w.id), first.slice(2).map((w) => w.id));
+    for (const word of resumed) await submitReview(repo, word, 'mastered', spellingOnly);
+    const finished = await getDueReviews(repo, 'child-1', 'zh', spellingOnly, 3);
+    assert.equal(finished.filter(isChineseSentence).length, 0);
+    assert.equal(finished.length, 3); // 句子用完配额不影响字词名额
+  });
+}
+
+for (const spellingOnly of [false, true]) {
+  test(`Chinese sentence retries survive reopening after all five slots are used (${spellingOnly ? 'writing' : 'reading'})`, async () => {
+    const repo = new FakeRepo();
+    repo.words = makeChinesePool();
+    const sentences = (await getDueReviews(repo, 'child-1', 'zh', spellingOnly, 3)).filter(isChineseSentence);
+    await submitReview(repo, sentences[0], 'forgotten', spellingOnly);
+    for (const word of sentences.slice(1)) await submitReview(repo, word, 'mastered', spellingOnly);
+    let retry = (await getDueReviews(repo, 'child-1', 'zh', spellingOnly, 3)).filter(isChineseSentence);
+    assert.deepEqual(retry.map((w) => w.id), [sentences[0].id]);
+    await submitReview(repo, retry[0], 'mastered', spellingOnly, true);
+    retry = (await getDueReviews(repo, 'child-1', 'zh', spellingOnly, 3)).filter(isChineseSentence);
+    assert.deepEqual(retry.map((w) => w.id), [sentences[0].id]);
+    await submitReview(repo, retry[0], 'mastered', spellingOnly, true);
+    assert.equal((await getDueReviews(repo, 'child-1', 'zh', spellingOnly, 3)).filter(isChineseSentence).length, 0);
+  });
+}
+
+test('Chinese sentence means more than three Han characters, not punctuation or UTF-16 length', () => {
+  for (const text of ['山', '小猫', '小朋友', ' 小朋友！ ', 'A1小猫？', '𠮷小猫']) {
+    assert.equal(isChineseSentence({ text, lang: 'zh' }), false, text);
+  }
+  for (const text of ['我爱看书', ' 我，爱 看书！ ', '𠮷小猫来']) {
+    assert.equal(isChineseSentence({ text, lang: 'zh' }), true, text);
+  }
+  assert.equal(isChineseSentence({ text: '我爱看书', lang: 'en' }), false);
+});
+
+for (const maxCount of [0, 1, 3, 20]) {
+  test(`Chinese sentence quota remains five with word limit ${maxCount}`, async () => {
+    const repo = new FakeRepo();
+    repo.words = makeChinesePool();
+    const queue = await getDueReviews(repo, 'child-1', 'zh', false, maxCount);
+    assert.equal(queue.filter(isChineseSentence).length, 5);
+    assert.equal(queue.filter((w) => !isChineseSentence(w)).length, maxCount === 0 ? 6 : Math.min(6, maxCount));
+  });
+}
+
+for (const spellingOnly of [false, true]) {
+  test(`Chinese quota respects due dates and availability (${spellingOnly ? 'writing' : 'reading'})`, async () => {
+    const repo = new FakeRepo();
+    repo.words = [
+      makeWord({ id: 'short', lang: 'zh', text: '小朋友！', repetitions: 4 }),
+      makeWord({ id: 'due-sentence', lang: 'zh', text: '小猫在睡觉', repetitions: 4 }),
+      makeWord({ id: 'future', lang: 'zh', text: '小狗在玩耍', repetitions: 4,
+        dueDate: addDays(today(), 1), spellingDueDate: addDays(today(), 1) }),
+      makeWord({ id: 'other-child', childId: 'child-2', lang: 'zh', text: '我爱看书', repetitions: 4 }),
+      makeWord({ id: 'english', lang: 'en', text: 'a long English sentence', repetitions: 4 }),
+    ];
+    assert.deepEqual((await getDueReviews(repo, 'child-1', 'zh', spellingOnly, 1)).map((w) => w.id), ['short', 'due-sentence']);
+    repo.words = repo.words.filter((w) => w.id !== 'due-sentence');
+    assert.deepEqual((await getDueReviews(repo, 'child-1', 'zh', spellingOnly, 1)).map((w) => w.id), ['short']);
+  });
+}
+
+test('Chinese writing sentences still require reading familiarity and needsSpelling', async () => {
+  const repo = new FakeRepo();
+  repo.words = [
+    makeWord({ id: 'eligible', lang: 'zh', text: '我爱看书', repetitions: 4 }),
+    makeWord({ id: 'unfamiliar', lang: 'zh', text: '小狗在玩耍', repetitions: 3 }),
+    makeWord({ id: 'archived', lang: 'zh', text: '小猫在睡觉', repetitions: 4, needsSpelling: false }),
+  ];
+  assert.deepEqual((await getDueReviews(repo, 'child-1', 'zh', true, 1)).map((w) => w.id), ['eligible']);
+});
+
+test('Chinese reading and writing sentence quotas are independent', async () => {
+  const repo = new FakeRepo();
+  repo.words = makeChinesePool();
+  const reading = (await getDueReviews(repo, 'child-1', 'zh', false, 3)).filter(isChineseSentence);
+  for (const word of reading) await submitReview(repo, word, 'mastered');
+  assert.equal((await getDueReviews(repo, 'child-1', 'zh', true, 3)).filter(isChineseSentence).length, 5);
+});
+
+test('sentence quota uses local calendar date and resets after yesterday', async () => {
+  const repo = new FakeRepo();
+  const localToday = new Date(today() + 'T00:01:00').toISOString();
+  const reviewedIds = new Set(makeChinesePool().filter(isChineseSentence).slice(0, 5).map((w) => w.id));
+  repo.words = makeChinesePool().map((w) => reviewedIds.has(w.id)
+    ? { ...w, lastReviewedAt: localToday, dueDate: addDays(today(), 1) } : w);
+  // Local midnight can belong to the previous UTC date; it still counts as today.
+  assert.equal((await getDueReviews(repo, 'child-1', 'zh', false, 3)).filter(isChineseSentence).length, 0);
+  repo.words = repo.words.map((w) => ({ ...w,
+    lastReviewedAt: new Date(addDays(today(), -1) + 'T23:59:00').toISOString(), dueDate: today() }));
+  assert.equal((await getDueReviews(repo, 'child-1', 'zh', false, 3)).filter(isChineseSentence).length, 5);
+});
+
+test('Chinese full-stop input saves whole sentences and reviews them outside word quota', async () => {
+  const repo = new FakeRepo();
+  const sentences = ['小猫，在床上睡觉', ...chineseSentences];
+  const text = ['山', '水', ...sentences].join('。') + '。';
+  const result = await addLearning(repo, 'child-1', text, 'zh', addDays(today(), -1));
+  assert.deepEqual(result.newWords, ['山', '水', ...sentences]);
+  assert.equal(repo.sentences[0].text, text);
+  assert.ok(repo.words.every((w) => w.sentenceIds.includes(repo.sentences[0].id)));
+  const queue = await getDueReviews(repo, 'child-1', 'zh', false, 2);
+  assert.equal(queue.length, 7);
+  assert.equal(queue.filter(isChineseSentence).length, 5);
 });

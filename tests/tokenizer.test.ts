@@ -16,17 +16,17 @@ test('spaces inside entries are preserved', () => {
   );
 });
 
-test('chinese learning input splits on chinese comma instead of characters', () => {
+test('chinese learning input splits on Chinese full stops and preserves commas', () => {
   assert.deepEqual(
-    tokenizeByLang('小猫，在床上睡觉', 'zh'),
-    ['小猫', '在床上睡觉'],
+    tokenizeByLang('小猫，在床上睡觉。小狗,在门口玩耍。', 'zh'),
+    ['小猫，在床上睡觉', '小狗,在门口玩耍'],
   );
 });
 
-test('mixed comma styles split entries in one input', () => {
+test('Chinese input without a full stop remains one entry', () => {
   assert.deepEqual(
     tokenizeZh('小猫,在床上睡觉，晚安'),
-    ['小猫', '在床上睡觉', '晚安'],
+    ['小猫,在床上睡觉，晚安'],
   );
 });
 
@@ -44,6 +44,20 @@ test('exact duplicate entries are deduplicated after trimming', () => {
   );
 });
 
-test('input with only commas produces no entries', () => {
-  assert.deepEqual(tokenizeByLang(' , ， ,, ', 'zh'), []);
+test('Chinese empty full-stop segments are ignored', () => {
+  assert.deepEqual(tokenizeZh(' 。 。。 '), []);
+  assert.deepEqual(tokenizeZh('。 小猫在睡觉 。。 小狗在玩耍。'), ['小猫在睡觉', '小狗在玩耍']);
+});
+
+test('Chinese duplicate entries are deduplicated after trimming', () => {
+  assert.deepEqual(tokenizeZh(' 小猫在睡觉。小猫在睡觉 。小狗在玩耍'), ['小猫在睡觉', '小狗在玩耍']);
+});
+
+test('English comma splitting remains unchanged', () => {
+  assert.deepEqual(tokenizeByLang('cat,dog，bird。fish', 'en'), ['cat', 'dog', 'bird。fish']);
+  assert.deepEqual(tokenizeByLang(' , ， ,, ', 'en'), []);
+});
+
+test('Chinese input preserves non-delimiter punctuation and internal spaces', () => {
+  assert.deepEqual(tokenizeZh('  小猫  来了！真的吗？.小狗也来了。  '), ['小猫  来了！真的吗？.小狗也来了']);
 });

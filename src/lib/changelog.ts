@@ -7,6 +7,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: 'v2.2.0',
+    date: '2026-12-12',
+    items: [
+      '中文读、中文写每天各额外复习 5 句，不计入配置的字词数量；超过 3 个汉字算句子，标点和空格不计。仅取到期句子，不足时按实际数量。',
+      '当天重新进入时只安排剩余句子额度，保留「彻底陌生」的同日补做。',
+      '中文录入仅按中文句号「。」分隔，句内逗号保留；英文仍按逗号分隔，历史数据不变。',
+    ],
+  },
+  {
     version: 'v2.1.1',
     date: '2026-12-04',
     items: [

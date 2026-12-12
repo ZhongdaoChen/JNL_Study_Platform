@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { shareDataToEmail } from '../lib/dataShare';
+import { CHINESE_DAILY_SENTENCE_COUNT } from '../lib/wordService';
 
 export default function Settings({
   countdownSec,
@@ -120,7 +121,7 @@ export default function Settings({
       </div>
 
       <div className="countdown-config">
-        <label className="field-label">中文读每天最大个数（留空 = 不限）</label>
+        <label className="field-label">中文读每天最大字词数（留空 = 不限）</label>
         <input
           className="date-input config-number-input"
           type="text"
@@ -132,7 +133,7 @@ export default function Settings({
       </div>
 
       <div className="countdown-config">
-        <label className="field-label">中文写每天最大个数（留空 = 不限）</label>
+        <label className="field-label">中文写每天最大字词数（留空 = 不限）</label>
         <div className="config-inline settings-save-inline">
           <input
             className="date-input config-number-input"
@@ -148,6 +149,8 @@ export default function Settings({
         </div>
         {saveMsg && <p className="hint">{saveMsg}</p>}
       </div>
+
+      <p className="hint">中文读、中文写各每天额外安排 {CHINESE_DAILY_SENTENCE_COUNT} 句，不占上述字词名额。超过 3 个汉字算句子，标点和空格不计；仅选到期内容，不足时按实际数量安排。</p>
 
       <div className="countdown-config settings-share-section">
         <label className="field-label">数据共享账户</label>

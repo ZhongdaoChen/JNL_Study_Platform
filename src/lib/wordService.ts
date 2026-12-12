@@ -9,12 +9,12 @@ import {
   initialSpellingReviewState,
   READ_FAMILIAR_THRESHOLD,
 } from './sm2.ts';
-import { addDays, dateLte, today } from './date.ts';
+import { addDays, dateLte, today, toDateStr } from './date.ts';
 
 // 业务服务层：把"拆词 + SM-2 + 仓储"组合成模块要用的高层操作。
 
 // 模块1：录入今日新内容
-// 输入一句话 → 保存句子 → 按语言拆分（英文按词 / 中文按字）→
+// 输入内容 → 保存原文 → 按语言拆分（英文按逗号 / 中文按中文句号）→
 // 新词初始化记忆状态，旧词补充语境。en 与 zh 互不干扰。
 export async function addLearning(
   repo: Repo,
@@ -67,6 +67,8 @@ export async function addLearning(
 }
 
 // 模块2：今日复习清单
+// 中文字词使用配置上限，超过 3 个汉字的句子每天独立追加 5 句，读写各自计数。
+// 仅选到期且有资格的条目；不足不补未到期内容，当天补做不占新的句子名额。
 // 取出指定语言中所有到期（dueDate <= 今天）的词。
 // 默认按到期日升序、同日按字母/字序（稳定）；触发每日上限时按配额选词：
 // 从未复习的新词 10%（保底，避免第一次复习被积压淹没）、逾期超 3 天 40%（逾期最久优先）、
@@ -89,8 +91,38 @@ export async function getDueReviews(
     .filter((w) => !spellingOnly || w.repetitions >= READ_FAMILIAR_THRESHOLD)
     .filter((w) => dateLte(spellingOnly ? w.spellingDueDate : w.dueDate, t))
     .sort((a, b) => compareDueThenText(a, b, spellingOnly));
+  if (lang === 'zh') {
+    const wordDue = due.filter((w) => !isChineseSentence(w));
+    // 读、写分别统计当天已复习的句子，重新进入不会再额外发五句。
+    const reviewedToday = new Set(words.filter(isChineseSentence).filter((w) => {
+      const reviewedAt = spellingOnly ? w.spellingLastReviewedAt : w.lastReviewedAt;
+      return reviewedAt !== null && toDateStr(new Date(reviewedAt)) === t;
+    }).map((w) => w.id));
+    const sentenceDue = due.filter(isChineseSentence);
+    // 补做是同一句的后续练习，不占新句名额，也不能被当天五句上限截断。
+    const retries = sentenceDue.filter((w) => reviewedToday.has(w.id)
+      && (spellingOnly ? w.spellingPendingRetryCount : w.pendingRetryCount) > 0);
+    const unreviewed = sentenceDue.filter((w) => !reviewedToday.has(w.id));
+    const remaining = Math.max(0, CHINESE_DAILY_SENTENCE_COUNT - reviewedToday.size);
+    return [
+      ...limitDueReviews(wordDue, maxCount, spellingOnly, t),
+      ...retries,
+      ...(remaining > 0 ? limitDueReviews(unreviewed, remaining, spellingOnly, t) : []),
+    ];
+  }
+  return limitDueReviews(due, maxCount, spellingOnly, t);
+}
+
+export const CHINESE_DAILY_SENTENCE_COUNT = 5;
+
+// 句子按汉字数判断；标点、空格、数字和英文字母不计入「字数」。
+export function isChineseSentence(word: Pick<Word, 'text' | 'lang'>): boolean {
+  return word.lang === 'zh' && (word.text.match(/\p{Script=Han}/gu)?.length ?? 0) > 3;
+}
+
+function limitDueReviews(due: Word[], maxCount: number, spellingOnly: boolean, todayStr: string): Word[] {
   if (maxCount <= 0 || due.length <= maxCount) return due;
-  return selectDueReviews(due, maxCount, spellingOnly, t);
+  return selectDueReviews(due, maxCount, spellingOnly, todayStr);
 }
 
 function compareDueThenText(a: Word, b: Word, spellingOnly: boolean): number {

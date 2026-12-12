@@ -7,7 +7,7 @@ import { LANG_LABELS } from '../lib/types';
 import { tokenizeByLang } from '../lib/tokenizer';
 import { useIOSStandaloneKeyboardFix } from '../hooks/useIOSStandaloneKeyboardFix';
 
-// 模块1：录入今日学习的新内容（英文按词拆分 / 中文按字拆分）
+// 模块1：录入今日学习的新内容（英文按逗号 / 中文按中文句号拆分）
 export default function LearnInput({ childId, onChanged }: { childId: string; onChanged: () => void }) {
   const [lang, setLang] = useState<Lang>('en');
   const [text, setText] = useState('');
@@ -54,7 +54,7 @@ export default function LearnInput({ childId, onChanged }: { childId: string; on
     });
   }
 
-  const unit = lang === 'zh' ? '字' : '单词';
+  const unit = lang === 'zh' ? '条目' : '单词';
 
   return (
     <div className="card">
@@ -77,8 +77,8 @@ export default function LearnInput({ childId, onChanged }: { childId: string; on
 
       <p className="hint">
         {lang === 'zh'
-          ? '输入一句中文，应用会自动拆成单个汉字并开始跟踪记忆。'
-          : '输入一句英文，应用会自动拆成单词并开始跟踪记忆。'}
+          ? '中文用句号「。」分隔字词或句子，逗号保留在句内；超过 3 个汉字的条目算句子。'
+          : '英文用逗号「,」或「，」分隔单词、词组或句子。'}
       </p>
 
       <label className="field-label">学习日期</label>
@@ -102,14 +102,14 @@ export default function LearnInput({ childId, onChanged }: { childId: string; on
           setResult(null);
         }}
         placeholder={
-          lang === 'zh' ? '例如：小猫在床上睡觉。' : '例如：The cat is sleeping on the bed.'
+          lang === 'zh' ? '例如：山。小猫。小猫，在床上睡觉。' : '例如：cat, good morning, The cat is sleeping on the bed.'
         }
         rows={3}
       />
 
       {!previewWords ? (
         <button onClick={handlePreview} disabled={busy || !text.trim()}>
-          {`先拆${unit}`}
+          {lang === 'zh' ? '拆分预览' : `先拆${unit}`}
         </button>
       ) : (
         <div className="learn-preview-area">
