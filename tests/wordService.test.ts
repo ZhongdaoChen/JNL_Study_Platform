@@ -186,6 +186,122 @@ test('recently forgotten words (repetitions=0 but graded) do not take the new-wo
   assert.ok(!queue.some((w) => w.id === 'just-forgotten'));
 });
 
+// —— 中文读：一半老词、一半新词（严格上限），优先确保所有字都出现过 ——
+
+// 中文从未复习的新字：dueDate 越早表示等待越久，应优先入选
+function makeZhNew(count: number, dueOffsetDays = 0): Word[] {
+  return Array.from({ length: count }, (_, i) =>
+    makeWord({
+      id: `zh-new-${i}`,
+      text: `新${i}`,
+      lang: 'zh',
+      repetitions: 0,
+      lastGrade: null,
+      dueDate: addDays(today(), dueOffsetDays - i),
+    }),
+  );
+}
+
+function makeZhBacklog(count: number): Word[] {
+  return Array.from({ length: count }, (_, i) =>
+    makeWord({
+      id: `zh-old-${i}`,
+      text: `老${i}`,
+      lang: 'zh',
+      repetitions: 1,
+      lastGrade: 'mastered',
+      dueDate: addDays(today(), -10),
+    }),
+  );
+}
+
+test('zh reading splits the daily cap half new / half old (strict)', async () => {
+  const repo = new FakeRepo();
+  repo.words = [...makeZhBacklog(30), ...makeZhNew(8)];
+  const queue = await getDueReviews(repo, 'child-1', 'zh', false, 10);
+  assert.equal(queue.length, 10);
+  const news = queue.filter((w) => w.id.startsWith('zh-new-'));
+  const olds = queue.filter((w) => w.id.startsWith('zh-old-'));
+  assert.equal(news.length, 5);
+  assert.equal(olds.length, 5);
+});
+
+test('zh reading: odd cap gives the extra slot to new words', async () => {
+  const repo = new FakeRepo();
+  repo.words = [...makeZhBacklog(30), ...makeZhNew(8)];
+  const queue = await getDueReviews(repo, 'child-1', 'zh', false, 9);
+  const news = queue.filter((w) => w.id.startsWith('zh-new-'));
+  assert.equal(queue.length, 9);
+  assert.equal(news.length, 5); // ceil(9/2)
+});
+
+test('zh reading: leftover slots go to old words when few new words exist', async () => {
+  const repo = new FakeRepo();
+  repo.words = [...makeZhBacklog(30), ...makeZhNew(2)];
+  const queue = await getDueReviews(repo, 'child-1', 'zh', false, 10);
+  const news = queue.filter((w) => w.id.startsWith('zh-new-'));
+  assert.equal(queue.length, 10);
+  assert.equal(news.length, 2);
+});
+
+test('zh reading: leftover slots go to new words when no old words are due', async () => {
+  const repo = new FakeRepo();
+  repo.words = makeZhNew(12);
+  const queue = await getDueReviews(repo, 'child-1', 'zh', false, 10);
+  assert.equal(queue.length, 10);
+  assert.ok(queue.every((w) => w.id.startsWith('zh-new-')));
+});
+
+test('zh reading: longest-waiting new words are picked first so every character appears soonest', async () => {
+  const repo = new FakeRepo();
+  // makeZhNew 的 dueDate 依次提前 0..7 天：zh-new-7 等得最久
+  repo.words = [...makeZhBacklog(30), ...makeZhNew(8)];
+  const queue = await getDueReviews(repo, 'child-1', 'zh', false, 10);
+  const pickedNewIds = queue.filter((w) => w.id.startsWith('zh-new-')).map((w) => w.id);
+  assert.deepEqual(pickedNewIds, ['zh-new-7', 'zh-new-6', 'zh-new-5', 'zh-new-4', 'zh-new-3']);
+});
+
+test('zh reading without cap returns everything (half-split only applies when capped)', async () => {
+  const repo = new FakeRepo();
+  repo.words = [...makeZhBacklog(3), ...makeZhNew(4)];
+  const queue = await getDueReviews(repo, 'child-1', 'zh', false, 0);
+  assert.equal(queue.length, 7);
+});
+
+test('english reading keeps the old 10% new-word reservation, not half', async () => {
+  const repo = new FakeRepo();
+  const enNew = Array.from({ length: 10 }, (_, i) =>
+    makeWord({ id: `en-new-${i}`, text: `ennew${i}`, lang: 'en', dueDate: addDays(today(), -5) }),
+  );
+  const enUnstable = Array.from({ length: 10 }, (_, i) =>
+    makeWord({ id: `en-unstable-${i}`, text: `enu${i}`, lang: 'en', repetitions: 1, lastGrade: 'fuzzy', dueDate: addDays(today(), -1) }),
+  );
+  const enNormal = Array.from({ length: 10 }, (_, i) =>
+    makeWord({ id: `en-normal-${i}`, text: `enn${i}`, lang: 'en', repetitions: 2, lastGrade: 'mastered', dueDate: addDays(today(), -1) }),
+  );
+  repo.words = [...makeBacklog(30), ...enNew, ...enUnstable, ...enNormal];
+  const queue = await getDueReviews(repo, 'child-1', 'en', false, 10);
+  const news = queue.filter((w) => w.id.startsWith('en-new-'));
+  assert.equal(queue.length, 10);
+  assert.equal(news.length, 1); // 10% 保底，不是一半
+});
+
+test('zh writing queue is unaffected by the half-split (all words are familiar there)', async () => {
+  const repo = new FakeRepo();
+  repo.words = Array.from({ length: 15 }, (_, i) =>
+    makeWord({
+      id: `zh-spell-${i}`,
+      text: `字${i}`,
+      lang: 'zh',
+      repetitions: 4,
+      lastGrade: 'mastered',
+      spellingDueDate: today(),
+    }),
+  );
+  const queue = await getDueReviews(repo, 'child-1', 'zh', true, 10);
+  assert.equal(queue.length, 10);
+});
+
 test('spelling queue is unaffected by the new-word reservation', async () => {
   const repo = new FakeRepo();
   repo.words = Array.from({ length: 15 }, (_, i) =>

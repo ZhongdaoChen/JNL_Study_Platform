@@ -70,9 +70,10 @@ export async function addLearning(
 // 中文字词使用配置上限，超过 3 个汉字的句子每天独立追加 5 句，读写各自计数。
 // 仅选到期且有资格的条目；不足不补未到期内容，当天补做不占新的句子名额。
 // 取出指定语言中所有到期（dueDate <= 今天）的词。
-// 默认按到期日升序、同日按字母/字序（稳定）；触发每日上限时按配额选词：
-// 从未复习的新词 10%（保底，避免第一次复习被积压淹没）、逾期超 3 天 40%（逾期最久优先）、
-// 不稳定 30%（波动率高优先）、普通 20%；各桶不足时剩余名额按该顺序补齐。
+// 默认按到期日升序、同日按字母/字序（稳定）；触发每日上限时选词：
+// - 中文读：一半老词、一半新词（严格上限，见 selectZhReadingReviews）；
+// - 其他队列按配额：从未复习的新词 10%（保底，避免第一次复习被积压淹没）、逾期超 3 天 40%（逾期最久优先）、
+//   不稳定 30%（波动率高优先）、普通 20%；各桶不足时剩余名额按该顺序补齐。
 // 进度记忆：每次评分会立即更新该词的 dueDate（推到未来），评过的词即退出到期池，
 // 因此下次重新进入复习页时只返回尚未复习的词，自动从上次进度继续。
 export async function getDueReviews(
@@ -105,12 +106,12 @@ export async function getDueReviews(
     const unreviewed = sentenceDue.filter((w) => !reviewedToday.has(w.id));
     const remaining = Math.max(0, CHINESE_DAILY_SENTENCE_COUNT - reviewedToday.size);
     return [
-      ...limitDueReviews(wordDue, maxCount, spellingOnly, t),
+      ...limitDueReviews(wordDue, maxCount, spellingOnly, t, lang),
       ...retries,
       ...(remaining > 0 ? limitDueReviews(unreviewed, remaining, spellingOnly, t) : []),
     ];
   }
-  return limitDueReviews(due, maxCount, spellingOnly, t);
+  return limitDueReviews(due, maxCount, spellingOnly, t, lang);
 }
 
 export const CHINESE_DAILY_SENTENCE_COUNT = 5;
@@ -120,9 +121,29 @@ export function isChineseSentence(word: Pick<Word, 'text' | 'lang'>): boolean {
   return word.lang === 'zh' && (word.text.match(/\p{Script=Han}/gu)?.length ?? 0) > 3;
 }
 
-function limitDueReviews(due: Word[], maxCount: number, spellingOnly: boolean, todayStr: string): Word[] {
+function limitDueReviews(due: Word[], maxCount: number, spellingOnly: boolean, todayStr: string, lang: Lang = 'en'): Word[] {
   if (maxCount <= 0 || due.length <= maxCount) return due;
+  // 中文字词读队列走「一半老词、一半新词」的专用选词；其余队列沿用配额桶逻辑。
+  // 中文句子走独立的每天 5 句额度，不适用该拆分。
+  if (lang === 'zh' && !spellingOnly) return selectZhReadingReviews(due, maxCount);
   return selectDueReviews(due, maxCount, spellingOnly, todayStr);
+}
+
+// 中文读选词：每日上限一半老词、一半新词（严格上限，单数时多出的 1 个给新词）。
+// 优先确保所有字都出现过：新字超过一半名额时，按等待最久（dueDate 最早）优先入选，
+// 排不下的新字留到明天；任一侧不足时，剩余名额让给另一侧补满上限。
+// 「新词」= 从未复习过的字（repetitions=0 且未评过分），其余（含被判彻底陌生的）都算老词。
+function selectZhReadingReviews(due: Word[], maxCount: number): Word[] {
+  const newWords = due.filter((w) => isNeverReviewed(w));
+  const oldWords = due.filter((w) => !isNeverReviewed(w));
+  const newQuota = Math.ceil(maxCount / 2);
+  const selectedNew = newWords.slice(0, newQuota);
+  const selectedOld = oldWords.slice(0, maxCount - selectedNew.length);
+  // 老词不足时，把剩余名额还给等待中的新字
+  const extraNew = newWords.slice(selectedNew.length, maxCount - selectedOld.length);
+  return [...selectedOld, ...selectedNew, ...extraNew].sort((a, b) =>
+    compareDueThenText(a, b, false),
+  );
 }
 
 function compareDueThenText(a: Word, b: Word, spellingOnly: boolean): number {
