@@ -108,7 +108,7 @@ export async function getDueReviews(
     return [
       ...limitDueReviews(wordDue, maxCount, spellingOnly, t, lang),
       ...retries,
-      ...(remaining > 0 ? limitDueReviews(unreviewed, remaining, spellingOnly, t) : []),
+      ...(remaining > 0 ? selectSentenceReviews(unreviewed, remaining, spellingOnly) : []),
     ];
   }
   return limitDueReviews(due, maxCount, spellingOnly, t, lang);
@@ -127,6 +127,26 @@ function limitDueReviews(due: Word[], maxCount: number, spellingOnly: boolean, t
   // 中文句子走独立的每天 5 句额度，不适用该拆分。
   if (lang === 'zh' && !spellingOnly) return selectZhReadingReviews(due, maxCount);
   return selectDueReviews(due, maxCount, spellingOnly, todayStr);
+}
+
+// 中文句子的每天 5 句额度选词：从未复习过的句子优先（等待最久、dueDate 最早排前），
+// 确保所有句子都尽快出现过；剩余名额给已复习过的句子，按逾期最久优先。
+// 「从未复习」按当前模式判断：写队列看 spelling_* 进度，读队列看读进度。
+function selectSentenceReviews(due: Word[], maxCount: number, spellingOnly: boolean): Word[] {
+  if (maxCount <= 0 || due.length <= maxCount) return due;
+  const fresh = due.filter((w) => isNeverReviewedForMode(w, spellingOnly));
+  const rest = due.filter((w) => !isNeverReviewedForMode(w, spellingOnly));
+  const selectedFresh = fresh.slice(0, maxCount);
+  return [
+    ...selectedFresh,
+    ...rest.slice(0, maxCount - selectedFresh.length),
+  ].sort((a, b) => compareDueThenText(a, b, spellingOnly));
+}
+
+function isNeverReviewedForMode(word: Word, spellingOnly: boolean): boolean {
+  return spellingOnly
+    ? word.spellingRepetitions === 0 && word.spellingLastGrade === null
+    : isNeverReviewed(word);
 }
 
 // 中文读选词：每日上限一半老词、一半新词（严格上限，单数时多出的 1 个给新词）。

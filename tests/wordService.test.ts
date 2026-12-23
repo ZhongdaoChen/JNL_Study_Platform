@@ -438,6 +438,68 @@ test('sentence quota uses local calendar date and resets after yesterday', async
   assert.equal((await getDueReviews(repo, 'child-1', 'zh', false, 3)).filter(isChineseSentence).length, 5);
 });
 
+test('sentence quota prioritizes never-reviewed sentences so every one appears soonest', async () => {
+  const repo = new FakeRepo();
+  // 6 句老句（都复习过、已到期）+ 3 句从未复习的新句
+  const oldSentences = Array.from({ length: 6 }, (_, i) =>
+    makeWord({
+      id: `sent-old-${i}`, text: chineseSentences[i], lang: 'zh',
+      repetitions: 3, lastGrade: 'mastered', dueDate: addDays(today(), -10 + i),
+    }),
+  );
+  const newSentences = ['新句子一号', '新句子二号', '新句子三号'].map((text, i) =>
+    makeWord({
+      id: `sent-new-${i}`, text, lang: 'zh',
+      repetitions: 0, lastGrade: null, dueDate: addDays(today(), -i),
+    }),
+  );
+  repo.words = [...oldSentences, ...newSentences];
+  const queue = (await getDueReviews(repo, 'child-1', 'zh', false, 0)).filter(isChineseSentence);
+  assert.equal(queue.length, 5);
+  // 3 句新句全部入选（等待最久的排前），剩余 2 个名额给最逾期的老句
+  const ids = queue.map((w) => w.id);
+  assert.ok(ids.includes('sent-new-2') && ids.includes('sent-new-1') && ids.includes('sent-new-0'));
+  assert.ok(ids.includes('sent-old-0') && ids.includes('sent-old-1'));
+});
+
+test('sentence quota still prioritizes never-reviewed sentences for writing', async () => {
+  const repo = new FakeRepo();
+  const oldSentences = Array.from({ length: 6 }, (_, i) =>
+    makeWord({
+      id: `wsent-old-${i}`, text: chineseSentences[i], lang: 'zh',
+      repetitions: 4, lastGrade: 'mastered',
+      spellingRepetitions: 2, spellingLastGrade: 'mastered',
+      spellingDueDate: addDays(today(), -10 + i),
+    }),
+  );
+  const newSentences = ['新句子一号', '新句子二号', '新句子三号'].map((text, i) =>
+    makeWord({
+      id: `wsent-new-${i}`, text, lang: 'zh',
+      repetitions: 4, lastGrade: 'mastered',
+      spellingRepetitions: 0, spellingLastGrade: null,
+      spellingDueDate: addDays(today(), -i),
+    }),
+  );
+  repo.words = [...oldSentences, ...newSentences];
+  const queue = (await getDueReviews(repo, 'child-1', 'zh', true, 0)).filter(isChineseSentence);
+  const ids = queue.map((w) => w.id);
+  assert.equal(queue.length, 5);
+  assert.ok(ids.includes('wsent-new-2') && ids.includes('wsent-new-1') && ids.includes('wsent-new-0'));
+});
+
+test('sentence quota without never-reviewed sentences keeps most-overdue order', async () => {
+  const repo = new FakeRepo();
+  repo.words = Array.from({ length: 8 }, (_, i) =>
+    makeWord({
+      id: `sent-${i}`, text: chineseSentences[i], lang: 'zh',
+      repetitions: 3, lastGrade: 'mastered', dueDate: addDays(today(), -i),
+    }),
+  );
+  const queue = (await getDueReviews(repo, 'child-1', 'zh', false, 0)).filter(isChineseSentence);
+  assert.equal(queue.length, 5);
+  assert.deepEqual(queue.map((w) => w.id), ['sent-7', 'sent-6', 'sent-5', 'sent-4', 'sent-3']);
+});
+
 test('Chinese full-stop input saves whole sentences and reviews them outside word quota', async () => {
   const repo = new FakeRepo();
   const sentences = ['小猫，在床上睡觉', ...chineseSentences];

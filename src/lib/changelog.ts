@@ -7,6 +7,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: 'v2.3.1',
+    date: '2026-12-23',
+    items: [
+      '中文每天 5 句的句子额度优先安排从未复习过的句子（等待最久的排前），确保所有句子都尽快出现过；剩余名额再给已复习的句子，按逾期最久优先。读、写队列各自按对应进度判断「从未复习」。',
+    ],
+  },
+  {
     version: 'v2.3.0',
     date: '2026-12-23',
     items: [
